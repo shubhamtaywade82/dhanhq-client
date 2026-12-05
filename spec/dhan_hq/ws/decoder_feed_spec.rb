@@ -75,7 +75,7 @@ RSpec.describe DhanHQ::WS::Decoder do
 
   describe "full packet (response code 8)" do
     it "decodes the 162-byte frame including OI and 5-level depth" do
-      level = [1000, 900, 3, 4, 211.5, 212.0].pack("VVvvee")
+        level = [1000, 900, 3, 4, 211.5, 212.0].pack("VVvvee")
       levels = Array.new(5) { level }.join
       binary = header(8, 162, 2, 49_082) +
                [212.25].pack("e") + [150].pack("v") + [1_700_000_050].pack("V") +
