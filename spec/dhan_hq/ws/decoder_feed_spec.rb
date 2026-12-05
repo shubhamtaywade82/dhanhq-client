@@ -1,5 +1,9 @@
 # frozen_string_literal: true
 
+# Each example decodes one frame and asserts every decoded field, so the
+# example-length and expectation-count cops are disabled for this file.
+# rubocop:disable RSpec/ExampleLength, RSpec/MultipleExpectations
+
 require "dhan_hq"
 
 RSpec.describe DhanHQ::WS::Decoder do
@@ -71,8 +75,8 @@ RSpec.describe DhanHQ::WS::Decoder do
 
   describe "full packet (response code 8)" do
     it "decodes the 162-byte frame including OI and 5-level depth" do
-      depth_row = [1000, 900, 3, 4, 211.5, 212.0].pack("VVvvee").freeze
-      levels = Array.new(5) { depth_row }.join
+        level = [1000, 900, 3, 4, 211.5, 212.0].pack("VVvvee")
+      levels = Array.new(5) { level }.join
       binary = header(8, 162, 2, 49_082) +
                [212.25].pack("e") + [150].pack("v") + [1_700_000_050].pack("V") +
                [212.0].pack("e") + [1_250_000, 300_000, 450_000].pack("V3") +
@@ -148,3 +152,5 @@ RSpec.describe DhanHQ::WS::Decoder do
     end
   end
 end
+
+# rubocop:enable RSpec/ExampleLength, RSpec/MultipleExpectations

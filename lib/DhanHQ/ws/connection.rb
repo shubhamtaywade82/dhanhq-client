@@ -9,26 +9,16 @@ module DhanHQ
     # Low-level wrapper responsible for establishing and maintaining the raw
     # WebSocket connection to the streaming API.
     class Connection
-      # Feed request codes — derived from the WebSocket protocol manifest
-      # (contracts/dhanhq/ws_protocol.yml), per the official Annexure
-      # "Feed Request Code" table: 15 = Ticker, 17 = Quote, 21 = Full.
+      # Feed request codes per the official Live Market Feed docs (v2):
+      # 15 = Ticker, 17 = Quote, 21 = Full (26-field + 5-level depth).
       # RequestCode 15 subscribes to LTP-only ticker packets regardless of the
       # fields the caller wants, so each mode must map to its own code.
-      SUB_CODES = {
-        ticker: WS::Protocol.request_code(:ticker, :subscribe),
-        quote: WS::Protocol.request_code(:quote, :subscribe),
-        full: WS::Protocol.request_code(:full, :subscribe)
-      }.freeze
-      # Unsubscribe request codes are the subscribe code + 1 per the same table:
-      # 16 = Ticker, 18 = Quote, 22 = Full. RequestCode 12 (see
-      # Protocol.disconnect_request_code) is the whole-connection Disconnect
-      # Feed frame — it is reserved for #send_disconnect and must never be used
-      # to unsubscribe from individual instruments.
-      UNSUB_CODES = {
-        ticker: WS::Protocol.request_code(:ticker, :unsubscribe),
-        quote: WS::Protocol.request_code(:quote, :unsubscribe),
-        full: WS::Protocol.request_code(:full, :unsubscribe)
-      }.freeze
+      SUB_CODES   = { ticker: 15, quote: 17, full: 21 }.freeze
+      # Unsubscribe request codes are the subscribe code + 1 per the docs:
+      # 16 = Ticker, 18 = Quote, 22 = Full. RequestCode 12 is the DISCONNECT
+      # frame and kills the whole connection — it must never be used to
+      # unsubscribe from individual instruments.
+      UNSUB_CODES = { ticker: 16, quote: 18, full: 22 }.freeze
 
       COOL_OFF_429 = 60  # seconds to cool off on 429
       MAX_BACKOFF  = 90  # cap exponential backoff
@@ -236,7 +226,7 @@ module DhanHQ
         subs, unsubs = cmds.partition { |c| c.op == :sub }
 
         unless subs.empty?
-          list     = uniq(subs.map(&:payload).flatten)
+          list     = uniq(flatten(subs.map(&:payload)))
           new_only = @state.want_sub(list)
           unless new_only.empty?
             send_sub(new_only)
@@ -246,7 +236,7 @@ module DhanHQ
 
         return if unsubs.empty?
 
-        list       = uniq(unsubs.map(&:payload).flatten)
+        list       = uniq(flatten(unsubs.map(&:payload)))
         exist_only = @state.want_unsub(list)
         return if exist_only.empty?
 
@@ -284,10 +274,17 @@ module DhanHQ
         DhanHQ.logger&.debug("[DhanHQ::WS] send_disconnect error #{e.class}: #{e.message}")
       end
 
+      def flatten(a) = a.flatten
+
       def uniq(list)
-        # Composite key: the same instrument can arrive via repeated subscribe
-        # calls; Array#uniq with a block keeps the first occurrence.
-        list.uniq { |i| [i[:ExchangeSegment], i[:SecurityId]] }
+        seen = {}
+        list.each_with_object([]) do |i, out|
+          k = "#{i[:ExchangeSegment]}:#{i[:SecurityId]}"
+          next if seen[k]
+
+          out << i
+          seen[k] = true
+        end
       end
     end
   end
