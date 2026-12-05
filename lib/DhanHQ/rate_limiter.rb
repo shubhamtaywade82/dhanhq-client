@@ -5,17 +5,29 @@ require "concurrent"
 module DhanHQ
   # Coarse-grained in-memory throttler matching the platform rate limits.
   class RateLimiter
-    # Per-interval thresholds keyed by API type, matching the published
-    # DhanHQ rate-limit table (Order APIs: 10/sec, 100,000/day;
-    # Data APIs: 5/sec, 7,000/day; Market Quote: 1/sec; Option Chain: 1 per 3 sec).
+    # Per-interval thresholds keyed by API type.
+    #
+    # Values are deliberately conservative client-side budgets: they follow this
+    # repo's own documented operational limits (docs/DATA_API_PARAMETERS.md — market
+    # feed 1/s, option chain 1 per 3s; skills/dhanhq-ruby/references/option-chain.md),
+    # NOT the platform's published table, so the SDK stays well inside whatever
+    # per-account enforcement the broker applies. Per-minute caps are not enforced
+    # yet (all per_minute values are infinite except option chain); see the 4.1.0
+    # review notes for the open question.
+    # Global Stocks shares the order-API limits on its own tier so it can be
+    # routed independently (it always stays on the production host).
     RATE_LIMITS = {
       order_api: { per_second: 10, per_minute: Float::INFINITY, per_hour: Float::INFINITY, per_day: 100_000 },
+      global_stocks_api: { per_second: 10, per_minute: Float::INFINITY, per_hour: Float::INFINITY, per_day: 100_000 },
       data_api: { per_second: 5, per_minute: Float::INFINITY, per_hour: Float::INFINITY, per_day: 7_000 },
       quote_api: { per_second: 1, per_minute: Float::INFINITY, per_hour: Float::INFINITY, per_day: Float::INFINITY },
       option_chain: { per_second: 1.0 / 3, per_minute: 20, per_hour: 600, per_day: 4800 },
       non_trading_api: { per_second: 20, per_minute: Float::INFINITY, per_hour: Float::INFINITY,
                          per_day: Float::INFINITY }
     }.freeze
+
+    # Seconds to wait between counter resets, per interval.
+    RESET_INTERVALS = { per_minute: 60, per_hour: 3600, per_day: 86_400 }.freeze
 
     # Thread-safe shared rate limiters per API type
     @shared_limiters = Concurrent::Map.new
@@ -57,10 +69,15 @@ module DhanHQ
     #
     # @return [void]
     def throttle!
-      if @api_type == :option_chain
-        wait_for_option_chain_slot
-        return
-      end
+      mutex.synchronize do
+        if @api_type == :option_chain
+          last_request_time = @buckets[:last_request_time]
+
+          sleep_time = 3 - (Time.now - last_request_time)
+          if sleep_time.positive?
+            DhanHQ.logger&.debug("[DhanHQ::RateLimiter] Sleeping #{sleep_time.round(2)}s (option_chain limit)")
+            sleep(sleep_time)
+          end
 
       wait_for_per_second_slot
       wait_for_bucket_capacity
@@ -100,13 +117,10 @@ module DhanHQ
       mutex.synchronize { @request_times << Time.now }
     end
 
-    def wait_for_bucket_capacity
-      loop do
-        break if mutex.synchronize { allow_request? }
+    # NOTE: @request_times is only touched inside #throttle!, which holds the
+    # per-tier mutex, so the plain Array needs no synchronization of its own.
 
-        sleep(0.1)
-      end
-    end
+    private
 
     # Gets or creates a mutex for this API type for thread-safe throttling
     def mutex
@@ -145,47 +159,28 @@ module DhanHQ
       end
     end
 
-    # Spawns background threads to reset counters after each interval elapses.
+    # Spawns one reset thread per interval whose limit is finite. Intervals whose
+    # limit is Float::INFINITY never block, so resetting them is a no-op and no
+    # thread is created (quote and non-trading tiers end up with zero threads).
+    # Threads die with the process; #shutdown exists for explicit teardown.
     def start_cleanup_threads
       @cleanup_threads = []
       @shutdown = Concurrent::AtomicBoolean.new(false)
 
-      # Don't create per_second cleanup thread - we handle it with timestamps
-      @cleanup_threads << Thread.new do
-        loop do
-          break if @shutdown.true?
+      RESET_INTERVALS.each do |interval, seconds|
+        limit = RATE_LIMITS[@api_type][interval]
+        next if limit.nil? || limit >= Float::INFINITY
 
-          sleep(60)
-          break if @shutdown.true?
+        @cleanup_threads << Thread.new do
+          loop do
+            break if @shutdown.true?
 
-          mutex.synchronize do
-            @buckets[:per_minute]&.value = 0
-          end
-        end
-      end
+            sleep(seconds)
+            break if @shutdown.true?
 
-      @cleanup_threads << Thread.new do
-        loop do
-          break if @shutdown.true?
-
-          sleep(3600)
-          break if @shutdown.true?
-
-          mutex.synchronize do
-            @buckets[:per_hour]&.value = 0
-          end
-        end
-      end
-
-      @cleanup_threads << Thread.new do
-        loop do
-          break if @shutdown.true?
-
-          sleep(86_400)
-          break if @shutdown.true?
-
-          mutex.synchronize do
-            @buckets[:per_day]&.value = 0
+            mutex.synchronize do
+              @buckets[interval]&.value = 0
+            end
           end
         end
       end

@@ -45,6 +45,15 @@ module DhanHQ
     #   order.cancel
     #
     class TwapOrder < BaseModel
+      extend DhanHQ::Concerns::BangWrites
+      extend DhanHQ::Concerns::TrackedWrites
+
+      track_class_writes :create
+      track_writes :modify, :cancel
+
+      bang_class_writes :create
+      bang_writes :modify, :cancel
+
       include Concerns::ApiResponseHandler
 
       attributes :dhan_client_id, :order_id, :correlation_id, :order_status,
@@ -96,7 +105,7 @@ module DhanHQ
           response = resource.create(formatted)
           return nil unless response.is_a?(Hash) && response["orderId"]
 
-          new(order_id: response["orderId"], order_status: response["orderStatus"], skip_validation: true)
+          new({ order_id: response["orderId"], order_status: response["orderStatus"] }, skip_validation: true)
         end
       end
 
@@ -105,7 +114,7 @@ module DhanHQ
       # @param new_params [Hash{Symbol => String, Integer, Float}]
       # @return [TwapOrder, nil]
       def modify(new_params)
-        raise "Order ID is required to modify a TWAP order" unless order_id
+        raise DhanHQ::OrderError, "Order ID is required to modify a TWAP order" unless order_id
 
         DhanHQ.logger&.info("[DhanHQ::Models::TwapOrder] Modifying order #{order_id}")
         full_params = snake_case(new_params)
@@ -126,7 +135,7 @@ module DhanHQ
       #
       # @return [Boolean] true when cancelled successfully
       def cancel
-        raise "Order ID is required to cancel a TWAP order" unless order_id
+        raise DhanHQ::OrderError, "Order ID is required to cancel a TWAP order" unless order_id
 
         response = self.class.resource.cancel(order_id)
         response.is_a?(Hash) && response["orderStatus"] == DhanHQ::Constants::OrderStatus::CANCELLED

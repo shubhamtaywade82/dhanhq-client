@@ -46,6 +46,15 @@ module DhanHQ
     #   puts "Pending orders: #{pending_orders.count}"
     #
     class Order < BaseModel
+      extend DhanHQ::Concerns::BangWrites
+      extend DhanHQ::Concerns::TrackedWrites
+
+      track_class_writes :place, :create
+      track_writes :modify, :cancel
+
+      bang_class_writes :place, :create
+      bang_writes :modify, :cancel, :refresh
+
       include Concerns::ApiResponseHandler
 
       # Attributes eligible for modification requests.
@@ -430,6 +439,25 @@ module DhanHQ
           order.save # calls resource create or update
           order
         end
+
+        # `create` always returns the built `Order`, even when `#save` returned
+        # `false` -- existing callers rely on that to inspect an unsaved order's
+        # `errors`, so `create` cannot change. The generated `create!` would
+        # therefore call `unwrap!` on an object that is truthy regardless of
+        # whether the placement actually succeeded, and never raise. This
+        # hand-written override supersedes it (see {BangWrites} for why a
+        # class-body definition takes precedence) and unwraps on `persisted?`
+        # instead, which reflects whether the API actually accepted the order.
+        def create!(params)
+          order = DhanHQ::WriteResult.suppressing_deprecation { create(params) }
+
+          DhanHQ::WriteResult.unwrap!(
+            order.persisted? ? order : false,
+            operation: DhanHQ::WriteResult.operation_label(self, :create),
+            error_class: DhanHQ::OrderError,
+            errors: DhanHQ::WriteResult.errors_from(order)
+          )
+        end
       end
 
       ##
@@ -463,12 +491,12 @@ module DhanHQ
       #   order = DhanHQ::Models::Order.find("112111182045")
       #   order.modify(validity: "IOC")
       #
-      # @raise [RuntimeError] If order ID is missing
+      # @raise [DhanHQ::OrderError] If order ID is missing
       # @raise [DhanHQ::ValidationError] If validation fails for any parameter
       # @raise [DhanHQ::ModificationLimitError] If this instance has already been modified 25 times (Dhan API cap)
       # @note Count is per Order instance in this process; a fresh find() resets it.
       def modify(new_params)
-        raise "Order ID is required to modify an order" unless id
+        raise DhanHQ::OrderError, "Order ID is required to modify an order" unless id
 
         count = @modification_count || 0
         if count >= Constants::RateLimit::ORDER_MODIFICATIONS_PER_ORDER
@@ -509,9 +537,9 @@ module DhanHQ
       #     puts "Failed to cancel order"
       #   end
       #
-      # @raise [RuntimeError] If order ID is missing
+      # @raise [DhanHQ::OrderError] If order ID is missing
       def cancel
-        raise "Order ID is required to cancel an order" unless id
+        raise DhanHQ::OrderError, "Order ID is required to cancel an order" unless id
 
         DhanHQ.logger&.info("[DhanHQ::Models::Order] Cancelling order #{id}")
         response = self.class.resource.cancel(id)
@@ -538,9 +566,9 @@ module DhanHQ
       #   puts "Updated status: #{order.order_status}"
       #   puts "Filled: #{order.filled_qty}/#{order.quantity}"
       #
-      # @raise [RuntimeError] If order ID is missing
+      # @raise [DhanHQ::OrderError] If order ID is missing
       def refresh
-        raise "Order ID is required to refresh an order" unless id
+        raise DhanHQ::OrderError, "Order ID is required to refresh an order" unless id
 
         self.class.find(id)
       end
@@ -575,7 +603,7 @@ module DhanHQ
       alias delete destroy
 
       def slice_order(params)
-        raise "Order ID is required to slice an order" unless id
+        raise DhanHQ::OrderError, "Order ID is required to slice an order" unless id
 
         normalized = snake_case(params)
         normalized[:dhan_client_id] ||= DhanHQ.configuration&.client_id

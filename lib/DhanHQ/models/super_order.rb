@@ -48,6 +48,15 @@ module DhanHQ
     #   order.cancel("STOP_LOSS_LEG")
     #
     class SuperOrder < BaseModel
+      extend DhanHQ::Concerns::BangWrites
+      extend DhanHQ::Concerns::TrackedWrites
+
+      track_class_writes :create
+      track_writes :modify, :cancel
+
+      bang_class_writes :create
+      bang_writes :modify, :cancel
+
       include Concerns::ApiResponseHandler
 
       attributes :dhan_client_id, :order_id, :correlation_id, :order_status,
@@ -213,7 +222,7 @@ module DhanHQ
           response = resource.create(normalized_params)
           return nil unless response.is_a?(Hash) && response["orderId"]
 
-          new(order_id: response["orderId"], order_status: response["orderStatus"], skip_validation: true)
+          new({ order_id: response["orderId"], order_status: response["orderStatus"] }, skip_validation: true)
         end
       end
 
@@ -282,9 +291,9 @@ module DhanHQ
       #     trailing_jump: 15
       #   )
       #
-      # @raise [RuntimeError] If order ID is missing
+      # @raise [DhanHQ::OrderError] If order ID is missing
       def modify(new_params)
-        raise "Order ID is required to modify a super order" unless id
+        raise DhanHQ::OrderError, "Order ID is required to modify a super order" unless id
 
         DhanHQ.logger&.info("[DhanHQ::Models::SuperOrder] Modifying super order #{id}")
         response = self.class.resource.update(id, new_params)
@@ -323,9 +332,9 @@ module DhanHQ
       #   order = DhanHQ::Models::SuperOrder.all.first
       #   order.cancel("TARGET_LEG")
       #
-      # @raise [RuntimeError] If order ID is missing
+      # @raise [DhanHQ::OrderError] If order ID is missing
       def cancel(leg_name = DhanHQ::Constants::LegName::ENTRY_LEG)
-        raise "Order ID is required to cancel a super order" unless id
+        raise DhanHQ::OrderError, "Order ID is required to cancel a super order" unless id
 
         DhanHQ.logger&.info("[DhanHQ::Models::SuperOrder] Cancelling super order #{id} leg #{leg_name}")
         response = self.class.resource.cancel(id, leg_name)

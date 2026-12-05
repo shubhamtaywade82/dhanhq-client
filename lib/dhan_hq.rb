@@ -3,7 +3,11 @@
 require "json"
 require "logger"
 require "zeitwerk"
-require "dotenv/load"
+begin
+  require "dotenv/load"
+rescue LoadError
+  # Dotenv is optional in host applications
+end
 require "faraday"
 # Minimal eager requires for backward-compatible constants.
 # These are widely referenced (e.g. `DhanHQ::BaseAPI`) and should not depend on
@@ -26,11 +30,23 @@ module DhanHQ
   LOADER = Zeitwerk::Loader.new
   LOADER.tag = "dhanhq"
   LOADER.inflector.inflect(
+    # Without this, Zeitwerk looks for DhanHQ::Ai while ai.rb defines DhanHQ::AI, so
+    # DhanHQ::AI::PromptHelpers raised NameError unless something had already loaded
+    # the file by hand — which only mcp/server.rb did.
+    "ai" => "AI",
     "api_helper" => "APIHelper",
     "auth_api" => "AuthAPI",
     "base_api" => "BaseAPI",
     "ip_setup" => "IPSetup",
     "json_loader" => "JSONLoader",
+    # Same failure as "ai" above: mcp.rb defines DhanHQ::MCP while Zeitwerk expected
+    # DhanHQ::Mcp, so DhanHQ::MCP::Server raised NameError after a bare `require
+    # "dhan_hq"` — it only worked via exe/dhanhq-mcp and lib/dhan_hq/mcp.rb, which
+    # require_relative the file directly instead of going through the autoloader.
+    "mcp" => "MCP",
+    # resources/scanx.rb defines DhanHQ::Resources::ScanX; without this Zeitwerk
+    # looks for DhanHQ::Resources::Scanx and fails on the first reference.
+    "scanx" => "ScanX",
     "ws" => "WS"
   )
   LOADER.push_dir(File.join(__dir__, "DhanHQ"), namespace: self)
@@ -46,6 +62,8 @@ module DhanHQ
   # Eager-load risk utilities (PositionSizer, SLCalculator, TrailManager)
   # and the pre-execution risk pipeline so they are available immediately.
   require_relative "DhanHQ/risk"
+  require_relative "DhanHQ/risk/limits"
+  require_relative "DhanHQ/risk/exposure"
   require_relative "DhanHQ/risk/checks/trading_permission"
   require_relative "DhanHQ/risk/checks/asm_gsm"
   require_relative "DhanHQ/risk/checks/product_support"
@@ -71,17 +89,19 @@ module DhanHQ
   require_relative "DhanHQ/skills/builtin/market_data_summarizer"
   DhanHQ::Skills::Registry.load_builtins
 
-  class Error < StandardError; end
-
   class << self
     # Default REST API host used when no custom base URL is provided.
     #
     # @return [String]
     BASE_URL = Constants::Urls::REST_API_BASE
     # The current configuration instance.
-    #
-    # @return [DhanHQ::Configuration, nil] The current configuration or `nil` if not set.
-    attr_accessor :configuration
+    attr_reader :configuration
+
+    def configuration=(config)
+      @configuration = config
+      @default_client = nil
+      reset_model_resources!
+    end
 
     attr_writer :logger
 
@@ -97,8 +117,10 @@ module DhanHQ
     # @return [void]
     def configure
       self.configuration ||= Configuration.new
-      yield(configuration)
+      yield(configuration) if block_given?
       self.logger ||= Logger.new($stdout, level: Logger::INFO)
+      @default_client = Client.new(config: configuration)
+      reset_model_resources!
     end
 
     # default logger so calls like DhanHQ.logger&.info never explode
@@ -107,6 +129,18 @@ module DhanHQ
     # @return [Logger] The configured logger, defaulting to STDOUT at INFO level.
     def logger
       @logger ||= Logger.new($stdout, level: Logger::INFO)
+    end
+
+    # Global default client (used for backward compatibility with class-level APIs)
+    #
+    # @return [DhanHQ::Client]
+    def default_client
+      @default_client ||= Client.new(config: ensure_configuration!)
+    end
+
+    # Resets the global default client
+    def reset_default_client!
+      @default_client = nil
     end
 
     # Configures the DhanHQ client using environment variables.
@@ -120,6 +154,8 @@ module DhanHQ
     # @return [void]
     def configure_with_env
       self.configuration = Configuration.new
+      @default_client = Client.new(config: configuration)
+      reset_model_resources!
     end
 
     # Ensures configuration exists, bootstrapping from ENV when nil.
@@ -131,9 +167,32 @@ module DhanHQ
       self.configuration ||= Configuration.new
     end
 
-    # Resets the configuration to nil.
+    # Resets the configuration and default client to nil.
     def reset_configuration!
       self.configuration = nil
+      @default_client = nil
+      reset_model_resources!
+    end
+
+    # Clears memoized class-level resource and API instances across all models.
+    def reset_model_resources!
+      models = [
+        BaseModel,
+        Models::Order, Models::Holding, Models::Position, Models::HistoricalData,
+        Models::Trade, Models::OptionChain, Models::Funds, Models::AlertOrder,
+        Models::ForeverOrder, Models::IcebergOrder, Models::SuperOrder, Models::TwapOrder,
+        Models::LedgerEntry, Models::Instrument, Models::Edis, Models::Profile,
+        Models::Margin, Models::MultiOrder, Models::KillSwitch, Models::PnlExit,
+        Models::MarketFeed, Models::ExpiredOptionsData
+      ]
+
+      models.each do |klass|
+        next unless klass.is_a?(Class)
+
+        klass.instance_variables.each do |var|
+          klass.instance_variable_set(var, nil) if var.to_s.end_with?("resource", "api")
+        end
+      end
     end
 
     # Configures the DhanHQ client by fetching credentials from a token endpoint.
@@ -155,39 +214,14 @@ module DhanHQ
     def configure_from_token_endpoint(base_url: nil, bearer_token: nil)
       base_url ||= ENV.fetch("DHAN_TOKEN_ENDPOINT_BASE_URL", nil)
       bearer_token ||= ENV.fetch("DHAN_TOKEN_ENDPOINT_BEARER", nil)
-
       raise DhanHQ::TokenEndpointError, "base_url and bearer_token (or ENV DHAN_TOKEN_ENDPOINT_*) are required" if base_url.to_s.empty? || bearer_token.to_s.empty?
 
-      url = "#{base_url.to_s.chomp("/")}/auth/dhan/token"
-      conn = ::Faraday.new(url: url) do |c|
-        c.request :url_encoded
-        c.adapter ::Faraday.default_adapter
-      end
-
-      response = conn.get("") do |req|
-        req.headers["Authorization"] = "Bearer #{bearer_token}"
-        req.headers["Accept"] = "application/json"
-      end
-
-      unless response.success?
-        body = parse_json_body(response.body)
-        msg = body["error"] || body["message"] || body["errorMessage"] || response.body.to_s
-        raise DhanHQ::TokenEndpointError, "Token endpoint returned #{response.status}: #{msg}"
-      end
-
-      data = parse_json_body(response.body)
-      data = data.transform_keys(&:to_s) if data.is_a?(Hash)
-
-      access_token = data["access_token"] || data[:access_token]
-      client_id = data["client_id"] || data[:client_id]
+      data = fetch_token_endpoint("#{base_url.to_s.chomp("/")}/auth/dhan/token", bearer_token, "Token endpoint")
+      access_token = data["access_token"]
+      client_id = data["client_id"]
       raise DhanHQ::TokenEndpointError, "Token endpoint response missing access_token or client_id" if access_token.to_s.empty? || client_id.to_s.empty?
 
-      self.configuration ||= Configuration.new
-      configuration.access_token = access_token.to_s
-      configuration.client_id = client_id.to_s
-      dhan_base = data["base_url"] || data[:base_url]
-      configuration.base_url = dhan_base.to_s if dhan_base.to_s != ""
-      configuration
+      apply_token_config(access_token, client_id, data["base_url"])
     end
 
     # Configures the DhanHQ client by fetching credentials from a dashboard API.
@@ -199,8 +233,24 @@ module DhanHQ
     def configure_from_dashboard(bearer_token:, url: "http://localhost:3011/api/dhan_access_token")
       raise DhanHQ::TokenEndpointError, "bearer_token is required" if bearer_token.to_s.empty?
 
+      data = fetch_token_endpoint(url, bearer_token, "Dashboard")
+      access_token = data["access_token"] || data["accessToken"] || data["dhan_access_token"] || data["dhanaccesstoken"]
+      client_id = data["client_id"] || data["clientId"] || data["dhan_client_id"] || data["dhanClientId"]
+      client_id ||= configuration&.client_id || ENV.fetch("DHAN_CLIENT_ID", nil)
+
+      raise DhanHQ::TokenEndpointError, "Dashboard response missing access_token (tried access_token, dhan_access_token, dhanaccesstoken)" if access_token.to_s.empty?
+      raise DhanHQ::TokenEndpointError, "Dashboard response missing client_id, and no fallback client_id was found in config or ENV['DHAN_CLIENT_ID']" if client_id.to_s.empty?
+
+      apply_token_config(access_token, client_id, data["base_url"] || data["baseUrl"])
+    end
+
+    def fetch_token_endpoint(url, bearer_token, label)
       conn = ::Faraday.new(url: url) do |c|
         c.request :url_encoded
+        # Bounded timeouts, same defaults as Client#build_connection; without
+        # them a stalled token endpoint would hang the caller forever.
+        c.options.timeout = ENV.fetch("DHAN_READ_TIMEOUT", 30).to_i
+        c.options.open_timeout = ENV.fetch("DHAN_CONNECT_TIMEOUT", 10).to_i
         c.adapter ::Faraday.default_adapter
       end
 
@@ -212,24 +262,18 @@ module DhanHQ
       unless response.success?
         body = parse_json_body(response.body)
         msg = body["error"] || body["message"] || body["errorMessage"] || response.body.to_s
-        raise DhanHQ::TokenEndpointError, "Dashboard returned #{response.status}: #{msg}"
+        raise DhanHQ::TokenEndpointError, "#{label} returned #{response.status}: #{msg}"
       end
 
       data = parse_json_body(response.body)
-      data = data.transform_keys(&:to_s) if data.is_a?(Hash)
+      data.is_a?(Hash) ? data.transform_keys(&:to_s) : {}
+    end
 
-      access_token = data["access_token"] || data["accessToken"] || data["dhan_access_token"] || data["dhanaccesstoken"]
-      client_id = data["client_id"] || data["clientId"] || data["dhan_client_id"] || data["dhanClientId"]
-      client_id ||= self.configuration&.client_id || ENV.fetch("DHAN_CLIENT_ID", nil)
-
-      raise DhanHQ::TokenEndpointError, "Dashboard response missing access_token (tried access_token, dhan_access_token, dhanaccesstoken)" if access_token.to_s.empty?
-      raise DhanHQ::TokenEndpointError, "Dashboard response missing client_id, and no fallback client_id was found in config or ENV['DHAN_CLIENT_ID']" if client_id.to_s.empty?
-
+    def apply_token_config(access_token, client_id, base_url)
       self.configuration ||= Configuration.new
       configuration.access_token = access_token.to_s
       configuration.client_id = client_id.to_s
-      dhan_base = data["base_url"] || data["baseUrl"]
-      configuration.base_url = dhan_base.to_s if dhan_base.to_s != ""
+      configuration.base_url = base_url.to_s if base_url.to_s != ""
       configuration
     end
 

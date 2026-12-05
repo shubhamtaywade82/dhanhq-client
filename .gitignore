@@ -22,3 +22,21 @@ app/
 /scratch/
 /data.json
 /debug.log
+watchlist.csv
+diagram.html
+
+# Crash dumps — a 36 MB core file from an unrelated process was once committed
+# here and shipped in the published gem.
+/core
+/core.*
+*.core
+
+# Editor / tooling indexes
+TAGS
+tags
+.tags
+
+# VitePress build
+website/.vitepress/dist/
+website/.vitepress/cache/
+website/node_modules/

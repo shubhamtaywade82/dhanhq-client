@@ -17,9 +17,10 @@ module DhanHQ
 
     # Initializes the BaseAPI with the appropriate Client instance
     #
+    # @param client [DhanHQ::Client, nil] Optional injected client instance
     # @param api_type [Symbol] API type (`:order_api`, `:data_api`, `:non_trading_api`)
-    def initialize(api_type: self.class::API_TYPE)
-      @client = DhanHQ::Client.new(api_type: api_type)
+    def initialize(client: nil, api_type: self.class::API_TYPE)
+      @client = client || DhanHQ::Client.new(api_type: api_type)
     end
 
     # Perform a GET request via `Client`
@@ -62,21 +63,6 @@ module DhanHQ
     end
 
     private
-
-    # Performs an API request.
-    #
-    # @param method [Symbol] HTTP method (:get, :post, :put, :delete)
-    # @param endpoint [String] API endpoint
-    # @param params [Hash] Request parameters
-    # @return [Hash, Array] The parsed API response
-    # @raise [DhanHQ::Error] If an API error occurs.
-    def request(method, endpoint, params: {})
-      formatted_params = format_params(endpoint, params)
-
-      response = client.request(method, build_path(endpoint), formatted_params)
-
-      handle_response(response)
-    end
 
     # Construct the complete API URL
     #

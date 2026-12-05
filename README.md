@@ -1,31 +1,44 @@
-# DhanHQ — The Ruby SDK for Dhan API v2
+# DhanHQ — Ruby SDK & Client for Dhan API v2
 
 [![Gem Version](https://badge.fury.io/rb/DhanHQ.svg)](https://rubygems.org/gems/DhanHQ)
 [![CI](https://github.com/shubhamtaywade82/dhanhq-client/actions/workflows/main.yml/badge.svg)](https://github.com/shubhamtaywade82/dhanhq-client/actions/workflows/main.yml)
 [![Ruby](https://img.shields.io/badge/ruby-%3E%3D%203.2-ruby.svg)](https://www.ruby-lang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.txt)
 
-Build trading systems in Ruby without fighting raw HTTP, fragile auth flows, or unreliable market streams.
+**DhanHQ** is a production-grade **Ruby SDK for the Dhan API v2** — build algorithmic trading systems, market data pipelines, and portfolio management tools for Indian markets (NSE, BSE, MCX) with clean Ruby abstractions, resilient WebSocket streaming, typed models, dry-validation contracts, and safety-focused order workflows for Ruby on Rails and standalone Ruby applications.
 
-DhanHQ is a production-grade Ruby SDK for the [Dhan trading API](https://dhanhq.co/docs/v2/), designed for:
+If you're looking for a Ruby gem for the Dhan trading API, this is built to be the default choice.
 
-- trading bots
-- real-time market data streaming
-- portfolio and order management
-- Rails or standalone trading systems
+## Quick Start
 
-If you're looking for a Ruby SDK for Dhan API, this is built to be the default choice.
+```ruby
+# Gemfile
+gem 'DhanHQ'
+```
 
-Unlike thin wrappers, DhanHQ gives you:
+```ruby
+require 'dhan_hq'
 
-- typed models for orders, positions, holdings, and more
-- WebSocket clients with auto-reconnect and backoff
-- token lifecycle management with retry-on-401
-- safety rails for live trading
+DhanHQ.configure do |c|
+  c.client_id    = ENV["DHAN_CLIENT_ID"]
+  c.access_token = ENV["DHAN_ACCESS_TOKEN"]
+end
 
-This is closer to trading infrastructure than a simple API client.
+# You're live — no manual HTTP, no JSON parsing
+positions = DhanHQ::Models::Position.all
+```
 
-## Install and Run in 60 Seconds
+## Features
+
+- **Typed models** for orders, positions, holdings, funds, and trades
+- **WebSocket market feed** with auto-reconnect and exponential backoff
+- **WebSocket order updates** — real-time execution events
+- **Token lifecycle management** with automatic retry-on-401
+- **dry-validation contracts** for every trading request
+- **Rails integration** with ActionCable, config generators, and rake tasks
+- **Safety rails** — validation before transport, no blind retries
+- **Comprehensive docs** — 25+ guides covering auth, WebSocket, orders, super orders, TA, and testing
+- **REST API** — orders, super orders, positions, holdings, funds, instruments, option chain, historical data, and more
 
 ```ruby
 # Gemfile
@@ -62,7 +75,7 @@ positions = DhanHQ::Models::Position.all
 
 ## Start Here (Pick Your Use Case)
 
-Pick the path that matches what you want to build:
+Pick the path that matches what you want to build, or just read the [Quickstart](QUICKSTART.md) top to bottom:
 
 - **Get live prices fast** → [Market Feed WebSocket](#market-feed-ticker--quote--full)
 - **Place orders safely** → [Order Safety](#order-safety)
@@ -117,7 +130,11 @@ For the full dependency flow and extension pattern, see [ARCHITECTURE.md](ARCHIT
 - **Instrument convenience methods** — `.ltp`, `.ohlc`, `.option_chain` directly on instruments
 - **Order audit logging** — every order attempt logs machine, IP, environment, and correlation ID as structured JSON
 - **Live trading guard** — prevents accidental order placement unless `ENV["LIVE_TRADING"]="true"`
-- **Full REST coverage** — Orders, Trades, Forever Orders, Super Orders, Positions, Holdings, Funds, HistoricalData, OptionChain, MarketFeed, EDIS, Kill Switch, P&L Exit, Alert Orders, Margin Calculator
+- **Dry-run mode** — `config.dry_run = true` validates and logs every write while reads stay live, so a full strategy can be rehearsed against real prices
+- **No duplicate orders on retry** — transient failures on order writes are surfaced, not blindly retried
+- **Global Stocks (US equities)** — separate order book, holdings, trades, USD funds, market status, charge estimator and margin calculator
+- **Basket orders** — up to 15 orders in a single request, with per-leg acceptance results
+- **Full REST coverage** — Orders, Trades, Forever Orders, Super Orders, Multi (basket) Orders, Positions, Holdings, Funds, HistoricalData, OptionChain, MarketFeed, EDIS, Kill Switch, P&L Exit, Alert Orders, Margin Calculator, IP Setup, Global Stocks
 - **P&L Based Exit** — automatic position exit on profit/loss thresholds
 - **Postback parser** — parse Dhan webhook payloads with `Postback.parse` and status predicates
 - **EDIS model** — ORM-style T-PIN, form, and status inquiry for delivery instruction slips
@@ -127,10 +144,12 @@ For the full dependency flow and extension pattern, see [ARCHITECTURE.md](ARCHIT
 ## Reliability & Safety
 
 - retry-on-401 with token refresh
-- WebSocket auto-reconnect and backoff
+- WebSocket auto-reconnect, backoff, and automatic re-subscription
 - 429 rate-limit protection
 - live trading guard via `LIVE_TRADING=true`
 - structured order audit logs
+- dry-run mode via `DHAN_DRY_RUN=true`
+- order writes are never silently retried, so a timeout cannot become two orders
 
 See [ARCHITECTURE.md](ARCHITECTURE.md), [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md), and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for the deeper implementation details.
 
@@ -199,7 +218,119 @@ end
 
 When the API returns 401, the client retries **once** with a fresh token from your provider.
 
+### Multi-Instance Clients (Multi-Account / Multi-Tenant)
+
+For multi-tenant applications, managing multiple trading accounts concurrently, or isolating sandbox from production within the same process, construct explicit `DhanHQ::Client` instances:
+
+```ruby
+# Account 1 (Live Trading)
+client1 = DhanHQ::Client.new(
+  client_id: "ACC_1_ID",
+  access_token: "ACC_1_TOKEN"
+)
+
+# Account 2 (Sandbox / Testing)
+client2 = DhanHQ::Client.new(
+  client_id: "ACC_2_ID",
+  access_token: "ACC_2_TOKEN",
+  sandbox: true,
+  dry_run: true
+)
+
+# Resource accessors are bound to the client instance:
+positions = client1.positions.all
+orders    = client2.orders.all
+
+# Instance-bound WebSocket streams:
+ws_stream = client1.ws_market_feed(mode: :ticker) { |tick| puts tick[:ltp] }
+ws_orders = client1.ws_order_update
+```
+
 > **Full details**: TOTP flows, partner mode, token endpoint bootstrap, auto-management — see [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md).
+
+### Environments: Live / Sandbox / Hybrid
+
+`config.mode` decides which Dhan host each request hits:
+
+| Mode       | Market data (quotes, option chain, charts, instruments, ScanX) | Trading & account (orders, positions, funds, statements) |
+| ---------- | -------------------------------------------------------------- | -------------------------------------------------------- |
+| `:live`    | `api.dhan.co` (default)                                         | `api.dhan.co`                                            |
+| `:sandbox` | `sandbox.dhan.co`                                               | `sandbox.dhan.co`                                        |
+| `:hybrid`  | `api.dhan.co` — **live prices**                                 | `sandbox.dhan.co` — **paper execution**                   |
+
+`hybrid` is the strategy-rehearsal mode: your code reads real market data and places
+orders that are accepted and validated by the Dhan sandbox (which mirrors the live REST
+surface) without risking money.
+
+```ruby
+DhanHQ.configure do |config|
+  config.client_id            = ENV["DHAN_CLIENT_ID"]             # production — market data
+  config.access_token         = ENV["DHAN_ACCESS_TOKEN"]
+  config.sandbox_client_id    = ENV["DHAN_SANDBOX_CLIENT_ID"]     # sandbox — execution
+  config.sandbox_access_token = ENV["DHAN_SANDBOX_ACCESS_TOKEN"]  # (generate on cloud.dhanhq.co)
+  config.mode                 = :hybrid   # or :live (default) / :sandbox
+end
+
+# Same code, split routing:
+client.market_feed.ltp("NSE_EQ" => [11536])   # -> https://api.dhan.co/v2/marketfeed/ltp
+client.option_chain.fetch(...)                # -> https://api.dhan.co/v2/optionchain
+client.orders.create(...)                     # -> https://sandbox.dhan.co/v2/orders  (no LIVE_TRADING needed)
+client.positions.all                          # -> https://sandbox.dhan.co/v2/positions
+```
+
+Per-tier escape hatch when the defaults don't fit:
+
+```ruby
+config.mode = :hybrid
+config.environment_overrides = { non_trading_api: :live }  # e.g. read the real fund limits
+```
+
+- Env vars: `DHAN_MODE=live|sandbox|hybrid` (or the legacy `DHAN_SANDBOX=true`).
+- **Two credential sets.** Dhan's sandbox and production are separate environments and
+  each rejects the other's tokens, so `:hybrid` needs both: sandbox-bound requests
+  authenticate with `DHAN_SANDBOX_CLIENT_ID` / `DHAN_SANDBOX_ACCESS_TOKEN` (header *and*
+  body `dhanClientId`), production-bound ones with `DHAN_CLIENT_ID` / `DHAN_ACCESS_TOKEN`.
+  Missing sandbox credentials raise `DhanHQ::AuthenticationError` before any request.
+  In `:sandbox` mode the sandbox pair falls back to the primary pair, so existing setups
+  keep working.
+- **Endpoints the sandbox does not serve** (super orders, conditional/multi orders, P&L
+  exit, multi-scrip margin, IP setup, ScanX, market quotes, option chain, rolling options,
+  Global Stocks) raise `DhanHQ::SandboxUnsupportedError` when routed there — they are
+  never silently sent to production. Route a read-only tier to production with
+  `environment_overrides` if you need it.
+- The `LIVE_TRADING` guard is **relaxed automatically** for requests routed to the
+  sandbox host — no real money can move there. Orders still hit the guard on `:live`.
+- Per-client override: `DhanHQ::Client.new(config: shared_config, mode: :hybrid)` forks
+  the config instead of mutating the shared one.
+- Global Stocks (US equities) always stay on production in `:hybrid` — the sandbox host
+  does not mirror them.
+- WebSocket streams are production-only (Dhan sandbox has no WS); in `:hybrid` the order
+  update stream reports your **real** account, not sandbox orders.
+- `sandbox = true` remains a supported alias for `mode = :sandbox`.
+
+> **Full details**: what each tier routes where, verified-vs-unverified sandbox endpoints —
+> see [docs/ENDPOINTS_AND_SANDBOX.md](docs/ENDPOINTS_AND_SANDBOX.md).
+
+---
+
+## ScanX Data API (company info, market movers, news, technicals)
+
+The `/v2/data/*` endpoints are wrapped by `client.scanx` — fundamentals, ranked movers,
+live news headlines and server-side indicators, all validated by dry-validation contracts:
+
+```ruby
+client.scanx.company_info(security_id: "1333", exchange_segment: "NSE_EQ",
+                          instrument: "EQUITY", metrics: %w[CO RATIOS SHP])
+
+client.scanx.technical_data(security_id: "1333", exchange_segment: "NSE_EQ",
+                            instrument: "EQUITY", timeframe: "D",
+                            indicators: %w[SMA_20 RSI_14 MACD_HIST PIVOT_CLASSIC])
+
+client.scanx.market_movers(exchange_segment: "NSE_FNO", instrument: %w[OPTIDX OPTSTK],
+                           category: "HIGHEST_OI", expiry: "2026-10-29", limit: 10)
+
+client.scanx.news_headlines(categories: %w[ALL], limit: 25)
+```
 
 ---
 
@@ -218,6 +349,153 @@ LIVE_TRADING=false   # or simply omit
 ```
 
 Attempting to place an order without `LIVE_TRADING=true` raises `DhanHQ::LiveTradingDisabledError`.
+
+**Sandbox exception:** orders routed to the sandbox host (`mode = :sandbox`, or the trading
+tiers under `mode = :hybrid`) skip this guard automatically — the sandbox cannot move real
+money, so the gate only protects production writes. Every audit log line records the
+`target` host (`live`/`sandbox`) it fired at.
+
+### Dry-Run Mode
+
+`dry_run` suppresses every request that would change account state — order placement,
+modification, cancellation, position exits, kill switch, P&L exit — while letting reads
+through untouched. Market data, the option chain, positions and holdings stay live, so a
+strategy can be rehearsed end-to-end against real prices without any risk of an order
+reaching the exchange.
+
+```ruby
+DhanHQ.configure do |config|
+  config.dry_run = true      # or DHAN_DRY_RUN=true
+end
+
+order = DhanHQ::Models::Order.place(
+  transaction_type: DhanHQ::Constants::TransactionType::BUY,
+  exchange_segment: DhanHQ::Constants::ExchangeSegment::NSE_EQ,
+  product_type: DhanHQ::Constants::ProductType::INTRADAY,
+  order_type: DhanHQ::Constants::OrderType::LIMIT,
+  validity: DhanHQ::Constants::Validity::DAY,
+  security_id: "11536", quantity: 5, price: 1500.0
+)
+```
+
+Suppressed writes are logged at WARN level with the full payload, and order placements come
+back with a simulated `orderId` so downstream code paths run to completion:
+
+```json
+{ "event": "DHAN_DRY_RUN", "method": "POST", "path": "/v2/orders", "payload": { "…": "…" } }
+```
+
+Note that a POST is not automatically a write on this API: the option chain, market feed,
+historical charts and the margin calculators are read-only POSTs, and dry-run leaves them
+alone.
+
+This works through the high-level models too, not just `Client#request`. Because
+`Order.place` re-fetches after placing, the SDK records each simulated order and replays reads
+for its `DRYRUN-…` id locally — so a rehearsal issues no request for a fake order, and the
+model you get back carries the fields you submitted:
+
+```ruby
+order.order_id    # => "DRYRUN-9F7BEB55D0F9"
+order.security_id # => "11536"
+```
+
+`dry_run` complements `Agent::OrderPreview` — preview validates a single order and returns a
+summary, while `dry_run` covers every write path in the SDK, including skills and the MCP
+tools.
+
+### Order Retries and Duplicate Protection
+
+The DhanHQ API has no idempotency key. A `POST /v2/orders` that times out may well have
+reached the exchange, so retrying it can place a second, real order. By default this SDK
+therefore **does not** retry non-idempotent writes — the transient error is raised to you:
+
+```ruby
+begin
+  DhanHQ::Models::Order.place(...)
+rescue DhanHQ::NetworkError
+  # The order may or may not have been accepted. Reconcile before resubmitting.
+end
+```
+
+Reads, and read-only POSTs like the option chain, are still retried with exponential backoff.
+
+To reconcile after a timeout, place orders with a correlation id and look the order up by it:
+
+```ruby
+DhanHQ.configure do |config|
+  config.auto_correlation_id = true   # or DHAN_AUTO_CORRELATION_ID=true
+end
+```
+
+With this on, any order placement missing a `correlationId` gets one (`dhq-<hex>`), which you
+can then resolve via `GET /v2/orders/external/{correlation-id}`:
+
+```ruby
+DhanHQ::Resources::Orders.new.by_correlation("dhq-2f9c1a…")
+```
+
+It is off by default because it changes the request body, which would break callers that match
+recorded fixtures on the exact payload. An explicit `correlation_id` is always preserved.
+
+If you would rather have the old auto-retry behaviour, opt back in — accepting the duplicate
+risk:
+
+```ruby
+DhanHQ.configure { |config| config.retry_non_idempotent_writes = true }
+```
+
+### Explicit Failures: Bang Variants
+
+Every write method has a `!` variant that raises instead of returning a falsy value:
+
+```ruby
+order = DhanHQ::Models::Order.place!(params)   # raises DhanHQ::OrderError on failure
+order.cancel!                                  # raises if the exchange did not cancel
+```
+
+This exists because the non-bang methods do not agree on how to report failure — some
+return `nil`, some `false`, some a `DhanHQ::ErrorObject` — so a caller cannot write one
+error branch:
+
+```ruby
+# Before: which falsy thing came back depends on which method and which failure
+order = DhanHQ::Models::Order.place(params)
+return unless order            # nil on rejection
+
+result = DhanHQ::Models::MultiOrder.place(legs)
+return if result.is_a?(DhanHQ::ErrorObject)   # truthy! `unless result` would not catch this
+```
+
+`DhanHQ::OrderError` descends from `DhanHQ::Error`, so an existing `rescue DhanHQ::Error`
+keeps working. The non-bang methods are unchanged, so adopting this is per call site:
+
+```ruby
+begin
+  DhanHQ::Models::Order.place!(params)
+rescue DhanHQ::OrderError => e
+  logger.error(e.message)   # carries the API's diagnostics
+end
+```
+
+When a non-bang write reports failure, the SDK logs once per call site to help you find
+what needs migrating before 4.0.0 changes the return value:
+
+```
+[DhanHQ] DEPRECATION: DhanHQ::Models::Order.place reported failure as nil. ...
+Use DhanHQ::Models::Order.place! to get a DhanHQ::OrderError instead, or set
+config.warn_on_ambiguous_write_failure = false to silence this.
+```
+
+It fires once per call site per process, never alters a return value, never raises, and
+goes quiet once you switch that site to the bang variant. To silence it entirely:
+
+```ruby
+DhanHQ.configure { |c| c.warn_on_ambiguous_write_failure = false }   # or DHAN_WARN_AMBIGUOUS_WRITE_FAILURE=false
+```
+
+Available on `Order`, `SuperOrder`, `ForeverOrder`, `IcebergOrder`, `TwapOrder`,
+`AlertOrder`, `PnlExit`, `MultiOrder` and `GlobalStocks::Order`. The non-bang methods are
+planned to converge on `ErrorObject` in 4.0.0 — see the CHANGELOG for the staged plan.
 
 ### Order Audit Logging
 
@@ -279,7 +557,7 @@ order.cancel
 ```ruby
 DhanHQ::Models::Position.all
 DhanHQ::Models::Holding.all
-DhanHQ::Models::Fund.balance
+DhanHQ::Models::Funds.balance
 ```
 
 ### Historical Data
@@ -342,6 +620,49 @@ DhanHQ::WS::MarketDepth.connect(symbols: [
 end
 ```
 
+### Lifecycle Hooks and Health Checks
+
+Subscriptions are restored automatically on reconnect — the server keeps no subscription state
+across connections, so the client replays the desired set on every new session. Hook `:reconnect`
+when you need to re-seed derived state (candle builders, caches) after a gap:
+
+```ruby
+client = DhanHQ::WS.connect(mode: :ticker) { |tick| handle(tick) }
+
+client.on(:open)      { |info| logger.info "feed open, #{info[:resubscribed].size} restored" }
+client.on(:reconnect) { |info| logger.warn "reconnect ##{info[:attempt]}"; candles.reset! }
+client.on(:close)     { |info| logger.warn "closed #{info[:code]} #{info[:reason]}" }
+client.on(:error)     { |message| logger.error message }
+```
+
+A feed can be connected and still be dead — the socket stays open while the server stops
+publishing. For long-running daemons, watch frame arrival rather than the socket alone:
+
+```ruby
+client.connected?                  # socket state
+client.healthy?                    # connected AND delivering frames (default: within 45s)
+client.healthy?(stale_after: 20)   # tighter threshold
+client.last_message_at             # Time of the most recent frame
+client.seconds_since_last_message
+client.reconnect_count
+client.subscriptions               # ["NSE_EQ:11536", …] — survives reconnects
+
+client.health
+# => { mode: :ticker, started: true, connected: true, healthy: true,
+#      connected_at: …, last_message_at: …, seconds_since_last_message: 0.4,
+#      reconnect_count: 2, subscription_count: 37 }
+```
+
+`health` is shaped for a monitoring endpoint or a periodic log line.
+
+> **Connection limit:** Dhan allows **5 concurrent WebSocket connections per client id**, with
+> 5,000 instruments per connection and 100 instruments per subscribe frame. Running several
+> strategies in separate processes counts against the same limit — a 6th connection is refused.
+
+If frames stop arriving or parsing fails and `healthy?`/logs alone aren't enough, set
+`DHAN_WS_DEBUG=true` to hex-dump every raw inbound frame at debug level — see
+[Troubleshooting](docs/TROUBLESHOOTING.md#websocket-frame-debugging).
+
 ### Cleanup
 
 ```ruby
@@ -370,6 +691,110 @@ DhanHQ::Models::SuperOrder.create(
 ```
 
 > **Full API reference** (modify, cancel, list, response schemas): [docs/SUPER_ORDERS.md](docs/SUPER_ORDERS.md)
+
+---
+
+## Basket Orders (Multi Order)
+
+Place up to 15 unconditional orders in a single request. Each leg carries a `sequence` that
+identifies it in the response, so partial acceptance is visible:
+
+```ruby
+result = DhanHQ::Models::MultiOrder.place([
+  { sequence: "1", transaction_type: "BUY", exchange_segment: "NSE_EQ", product_type: "CNC",
+    order_type: "LIMIT", validity: "DAY", security_id: "11536", quantity: 1, price: 1500.0 },
+  { sequence: "2", transaction_type: "BUY", exchange_segment: "NSE_EQ", product_type: "CNC",
+    order_type: "MARKET", validity: "DAY", security_id: "1333", quantity: 2 }
+])
+
+result.all_accepted?              # => true
+result.order_ids                  # => ["112111182198", "112111182199"]
+result.rejected                   # legs the exchange refused
+result.partially_accepted?        # some in, some out
+result.for_sequence("1").order_id # look a leg up by its sequence
+```
+
+Every leg is validated before anything is sent, and each one gets its own audit log line.
+Requires `LIVE_TRADING=true` like any other order path.
+
+---
+
+## Global Stocks (US Equities)
+
+US stocks are a **separate book** from domestic NSE/BSE trading: their own order book,
+holdings, trades, and a USD fund limit. They are namespaced under `GlobalStocks` so a USD
+position can never be mistaken for an INR one.
+
+```ruby
+# Is the US market open?
+DhanHQ::Models::GlobalStocks::MarketStatus.fetch.open?
+
+# USD balance and portfolio
+DhanHQ::Models::GlobalStocks::Funds.fetch.available_cash
+DhanHQ::Models::GlobalStocks::Holding.all.each do |h|
+  puts "#{h.trading_symbol}: #{h.quantity} @ $#{h.avg_cost_price} (#{h.gain_percentage}%)"
+end
+DhanHQ::Models::GlobalStocks::Holding.total_current_value
+```
+
+### Placing US orders
+
+Global Stocks orders carry **no exchange segment, product type, or validity** — and quantity
+is a float, because fractional shares are supported:
+
+```ruby
+DhanHQ::Models::GlobalStocks::Order.place(
+  transaction_type: DhanHQ::Constants::TransactionType::BUY,
+  order_type:       DhanHQ::Constants::GlobalStocks::OrderType::LIMIT,
+  security_id:      "AAPL",
+  quantity:         0.5,          # fractional shares
+  price:            180.0
+)
+```
+
+`AMOUNT` is a notional order type unique to this book — you name a dollar value instead of a
+share count:
+
+```ruby
+DhanHQ::Models::GlobalStocks::Order.place(
+  transaction_type: DhanHQ::Constants::TransactionType::BUY,
+  order_type:       DhanHQ::Constants::GlobalStocks::OrderType::AMOUNT,
+  security_id:      "AAPL",
+  amount:           500.0         # buy $500 worth
+)
+```
+
+### Pre-trade checks
+
+```ruby
+params = { security_id: "AAPL", transaction_type: "BUY", price: 180.0, quantity: 10 }
+
+estimate = DhanHQ::Models::GlobalStocks::OrderEstimate.calculate(params)
+estimate.total_charges           # brokerage + exchange + GST + turnover + other
+
+margin = DhanHQ::Models::GlobalStocks::Margin.calculate(params)
+margin.sufficient?               # false when the account is short
+margin.total_margin
+```
+
+### Order and trade books
+
+```ruby
+DhanHQ::Models::GlobalStocks::Order.all              # today's US order book
+DhanHQ::Models::GlobalStocks::Order.find(order_id)
+DhanHQ::Models::GlobalStocks::Trade.all              # today's US fills
+DhanHQ::Models::GlobalStocks::Trade.find_by_security_id("AAPL")
+```
+
+Writes go through the same `LIVE_TRADING` gate, audit logging, and dry-run handling as
+domestic orders. The pre-trade `Risk::Pipeline` is deliberately **not** applied: its checks
+resolve instruments from the Indian scrip master and encode NSE/BSE rules (lot sizes, ASM/GSM
+surveillance, F&O product support, IST market hours), none of which apply to US equities. Use
+`Margin#sufficient?` and `OrderEstimate` as the pre-trade gate here instead.
+
+The Global Stocks live feed (`wss://global-stocks-api-feed.dhan.co`, segment `INX_EQ`, code
+`14`) is documented in `DhanHQ::Constants::GlobalStocks`; its binary packet decoder is not yet
+implemented.
 
 ---
 
@@ -413,7 +838,11 @@ sleep   # keep the script alive
 
 ## Rails Integration
 
-Need initializers, service objects, ActionCable wiring, and background workers? See the [Rails Integration Guide](docs/RAILS_INTEGRATION.md).
+```bash
+rails generate dhanhq:install
+```
+
+Scaffolds `config/initializers/dhanhq.rb`, an order-placing service object, a Sidekiq market-feed worker, and an ActionCable channel in one command. For the full picture — service objects, ActionCable wiring, background workers, dynamic token providers — see the [Rails Integration Guide](docs/RAILS_INTEGRATION.md).
 
 ---
 
@@ -452,6 +881,7 @@ For search-driven discovery and onboarding content, see:
 
 | Guide | What it covers |
 | ----- | -------------- |
+| [Quickstart](QUICKSTART.md) | The 5 most common tasks in under 50 lines |
 | [Architecture](ARCHITECTURE.md) | Layering, dependency flow, design patterns, extension points |
 | [Authentication](docs/AUTHENTICATION.md) | Token flows, TOTP, OAuth, auto-management |
 | [Configuration Reference](docs/CONFIGURATION.md) | Full ENV matrix, logging, timeouts, available resources |
@@ -512,7 +942,7 @@ Claude Desktop config (`claude_desktop_config.json`):
 
 | Feature | Description |
 | ------- | ----------- |
-| **Tools** | 12 primitive tools (profile, funds, holdings, positions, order history, order preview/place/cancel, instruments, market feed) + 11 skill-derived tools (`dhan_skill_*` — one per builtin strategy in [Skills System](#skills-system) below) |
+| **Tools** | 32 total: 12 domestic primitives (profile, funds, holdings, positions, order history, order preview/place/cancel, instruments, market feed) + 9 Global Stocks and basket tools (`dhan_global_*`, `dhan_multi_order`) + 11 skill-derived tools (`dhan_skill_*` — one per builtin strategy in [Skills System](#skills-system) below) |
 | **Resources** | 6 URI-addressable data endpoints: `dhanhq://account/profile`, `dhanhq://account/funds`, `dhanhq://account/holdings`, `dhanhq://account/positions`, `dhanhq://account/orders`, `dhanhq://market/capabilities` |
 | **Prompts** | 5 pre-built AI prompts: `portfolio_summary`, `market_analysis`, `risk_report`, `order_preview`, `suggest_strategy` |
 

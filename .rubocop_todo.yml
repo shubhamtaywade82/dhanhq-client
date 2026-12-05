@@ -63,6 +63,10 @@ Metrics/MethodLength:
 # Configuration parameters: CountComments, CountAsOne.
 Metrics/ModuleLength:
   Max: 158
+  Exclude:
+    # A pure enumeration module: line count grows with API coverage and says
+    # nothing about complexity.
+    - 'lib/DhanHQ/constants.rb'
 
 # Offense count: 1
 # Configuration parameters: CountKeywordArgs, MaxOptionalParameters.
@@ -83,18 +87,20 @@ Naming/MethodParameterName:
     - 'lib/DhanHQ/ws/connection.rb'
     - 'lib/DhanHQ/ws/orders/connection.rb'
 
-# Offense count: 7
-# Configuration parameters: Mode, AllowedMethods, AllowedPatterns, AllowBangMethods, WaywardPredicates.
-# AllowedMethods: call
-# WaywardPredicates: nonzero?
+# `cancel`, `modify` and `destroy` are commands that report whether they succeeded,
+# not predicates — `cancel?` would read as "should I cancel?", which is worse than the
+# name it replaces. The unambiguous-failure path for these is the bang variant
+# (`cancel!`, `modify!`), which raises rather than returning false. A bang method
+# returning a boolean is idiomatic, so those are allowed too.
+#
+# Scoped by method name rather than by file, so a genuine mis-named predicate
+# elsewhere in these same files is still caught.
 Naming/PredicateMethod:
-  Exclude:
-    - 'lib/DhanHQ/models/forever_order.rb'
-    - 'lib/DhanHQ/models/iceberg_order.rb'
-    - 'lib/DhanHQ/models/order.rb'
-    - 'lib/DhanHQ/models/super_order.rb'
-    - 'lib/DhanHQ/models/twap_order.rb'
-    - 'lib/DhanHQ/ws/singleton_lock.rb'
+  AllowBangMethods: true
+  AllowedMethods:
+    - cancel
+    - modify
+    - destroy
 
 # Offense count: 13
 # Configuration parameters: EnforcedStyle, CheckMethodNames, CheckSymbols, AllowedIdentifiers, AllowedPatterns.
@@ -152,6 +158,13 @@ RSpec/MessageSpies:
 RSpec/RepeatedExample:
   Exclude:
     - 'spec/dhan_hq/contracts/expired_options_data_contract_spec.rb'
+
+# Packaging and autoload reachability are not classes, so there is nothing for
+# `describe` to name.
+RSpec/DescribeClass:
+  Exclude:
+    - 'spec/dhan_hq/gem_packaging_spec.rb'
+    - 'spec/dhan_hq/zeitwerk_autoload_spec.rb'
 
 # Offense count: 1
 # Configuration parameters: CustomTransform, IgnoreMethods, IgnoreMetadata, InflectorPath, EnforcedInflector.

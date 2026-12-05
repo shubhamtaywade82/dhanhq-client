@@ -16,8 +16,14 @@ module DhanHQ
       MCX_COMM = "MCX_COMM"
       BSE_CURRENCY = "BSE_CURRENCY"
       BSE_FNO = "BSE_FNO"
+      # US / international equities, traded through the Global Stocks APIs
+      # (`/v2/globalstocks/*`). Deliberately excluded from {ALL} so it can never
+      # satisfy the domestic order contracts.
+      INX_EQ = "INX_EQ"
 
       ALL = [IDX_I, NSE_EQ, NSE_FNO, NSE_CURRENCY, NSE_COMM, BSE_EQ, MCX_COMM, BSE_CURRENCY, BSE_FNO].freeze
+      # Segments served by the Global Stocks APIs.
+      GLOBAL_ALL = [INX_EQ].freeze
       # Segments allowed by POST /v2/margincalculator (single and multi).
       MARGIN_CALC_ALL = [NSE_EQ, NSE_FNO, BSE_EQ, BSE_FNO, MCX_COMM].freeze
       # Segments allowed by POST /v2/forever/orders (create).
@@ -82,8 +88,12 @@ module DhanHQ
       TRADED = "TRADED"
       EXPIRED = "EXPIRED"
       MODIFIED = "MODIFIED"
+      # Listed in the orderStatus response enum of the order, super order and
+      # slicing endpoints (docs.dhanhq.co).
+      INACTIVE = "INACTIVE"
 
-      ALL = [TRANSIT, PENDING, CLOSED, TRIGGERED, REJECTED, CANCELLED, PART_TRADED, TRADED, EXPIRED, MODIFIED].freeze
+      ALL = [TRANSIT, PENDING, CLOSED, TRIGGERED, REJECTED, CANCELLED, PART_TRADED, TRADED, EXPIRED, MODIFIED,
+             INACTIVE].freeze
     end
 
     # AMO (after market order) timing options.
@@ -123,6 +133,63 @@ module DhanHQ
 
     # Backward-compatible alias kept for existing SDK usage.
     Instrument = InstrumentType
+
+    # ScanX data API enums (POST /v2/data/* — company info, market movers,
+    # news headlines, technical indicators).
+    module ScanX
+      # Exchange segments accepted by POST /v2/data/companyinfo.
+      COMPANY_INFO_SEGMENTS = %w[NSE_EQ BSE_EQ].freeze
+      # Metric sections returned by POST /v2/data/companyinfo (CO = company
+      # overview, RATIOS = valuation/profitability + industry benchmarks,
+      # SHP = shareholding pattern).
+      COMPANY_INFO_METRICS = %w[CO RATIOS SHP].freeze
+      # Instrument kinds accepted by POST /v2/data/companyinfo.
+      COMPANY_INFO_INSTRUMENTS = %w[EQUITY].freeze
+
+      # Exchange segments accepted by POST /v2/data/marketmovers.
+      MARKET_MOVERS_SEGMENTS = %w[NSE_FNO BSE_FNO NSE_COMM MCX_COMM NSE_EQ BSE_EQ].freeze
+      # Instrument kinds ranked by POST /v2/data/marketmovers.
+      MARKET_MOVERS_INSTRUMENTS = %w[OPTIDX OPTSTK OPTFUT FUTIDX FUTSTK FUTCOM EQUITY].freeze
+      # Ranking categories for POST /v2/data/marketmovers.
+      MARKET_MOVERS_CATEGORIES =
+        %w[HIGHEST_OI OI_GAINERS OI_LOSERS TOP_VOLUME PRICE_GAINERS PRICE_LOSERS].freeze
+      # Equity universes accepted by POST /v2/data/marketmovers (required when
+      # instrument is EQUITY).
+      MARKET_MOVERS_UNIVERSES = %w[
+        ALL FNO_STOCKS NIFTY_50 NIFTY_BANK FINNIFTY INDIA_VIX NIFTY_MIDCAP NIFTY_NEXT_50
+        NIFTY_SMALLCAP_50 NIFTY_MID_CAP_50 NIFTY_100 NIFTY_200 NIFTY_500 NIFTY_MIDCAP_100
+        NIFTY_MIDCAP_150 NIFTY_SMALLCAP_100 NIFTY_SMALLCAP_250 NIFTY_MICROCAP_250 NIFTY_AUTO
+        NIFTY_PRIVATE_BANK NIFTY_FMCG NIFTY_ENERGY NIFTY_INFRA NIFTY_IT NIFTY_MEDIA NIFTY_METAL
+        NIFTY_MNC NIFTY_PHARMA NIFTY_PSU_BANK NIFTY_REALTY NIFTY_SERVICE_SECTOR NIFTY_CUNSUMPTION
+        GIFT_NIFTY SENSEX BSE_100 BSE_200 BSE_500 BSE_150_MIDCAP BSE_250_SMALLCAP
+        BSE_250_LARGE_MID BSE_400_MID_SMALL BSE_BANKEX BSE_AUTO BSE_CAPITAL_GOODS
+        BSE_CONSUMER_DURABLES BSE_ENERGY BSE_FINANCE BSE_FMCG BSE_HEALTHCARE BSE_INDIA_MFG
+        BSE_INDUSTRIALS BSE_IPO BSE_IT BSE_METALS BSE_OIL_AND_GAS BSE_POWER BSE_PSU BSE_TELECOM
+      ].freeze
+
+      # News categories accepted by POST /v2/data/newsheadline.
+      NEWS_CATEGORIES = %w[
+        ALL COMPANIES EQUITY_MARKETS DEBT_MARKETS IPO GLOBAL INDIAN_ECONOMY GLOBAL_ECONOMY
+        CURRENCY COMMODITIES CRYPTOCURRENCIES GOVERNMENT_POLICY_AND_REGULATION INFRASTRUCTURE
+        INTERNATIONAL_TRADE INVESTMENT_IDEAS REAL_ESTATE STARTUPS TECHNOLOGY MUTUAL_FUNDS
+      ].freeze
+      # News scoping options (portfolio/watchlist) for POST /v2/data/newsheadline.
+      NEWS_UNIVERSES = %w[PORTFOLIO WATCHLIST].freeze
+
+      # Exchange segments accepted by POST /v2/data/technical.
+      TECHNICAL_SEGMENTS = %w[NSE_EQ IDX_I].freeze
+      # Instrument kinds accepted by POST /v2/data/technical.
+      TECHNICAL_INSTRUMENTS = %w[INDEX EQUITY].freeze
+      # Candle timeframes for POST /v2/data/technical (1/5/15 minute, D = daily).
+      TECHNICAL_TIMEFRAMES = %w[1 5 15 D].freeze
+      # Indicator identifiers computed by POST /v2/data/technical.
+      TECHNICAL_INDICATORS = %w[
+        SMA_5 SMA_10 SMA_20 SMA_50 SMA_100 SMA_200
+        EMA_5 EMA_10 EMA_20 EMA_50 EMA_100 EMA_200
+        RSI_14 MACD_HIST STOCH STOCHRSI_14 ATR_14 ADX_14 UO ROC WILLR
+        PIVOT_CLASSIC PIVOT_FIBONACCI PIVOT_CAMARILLA
+      ].freeze
+    end
 
     # Minute intervals allowed by POST /v2/charts/intraday (charts annexure).
     module ChartInterval
@@ -216,6 +283,64 @@ module DhanHQ
         FULL_PACKET,
         FEED_DISCONNECT
       ].freeze
+    end
+
+    # Enumerations specific to the Global Stocks (US equities) APIs served under
+    # `/v2/globalstocks/*`. These orders carry no exchange segment, product type
+    # or validity — the domestic {ProductType}/{Validity} enums do not apply.
+    #
+    # @see https://dhanhq.co/docs/v2/ Global Stocks section
+    module GlobalStocks
+      # The only exchange segment currently supported by the Global Stocks feed.
+      EXCHANGE_SEGMENT = ExchangeSegment::INX_EQ
+      # Numeric exchange-segment code used in the binary WebSocket header.
+      EXCHANGE_SEGMENT_CODE = 14
+      # Maximum instruments accepted per Global Stocks feed subscription frame.
+      MAX_INSTRUMENTS_PER_REQUEST = 100
+      # Maximum concurrent subscriptions on a single Global Stocks connection.
+      MAX_SUBSCRIPTIONS_PER_CONNECTION = 5_000
+      # Maximum concurrent Global Stocks feed connections per client.
+      MAX_CONNECTIONS_PER_CLIENT = 5
+
+      # Order types accepted by POST /v2/globalstocks/orders. Adds +AMOUNT+
+      # (notional/dollar-value orders) on top of the domestic order types.
+      module OrderType
+        MARKET = "MARKET"
+        LIMIT = "LIMIT"
+        STOP_LOSS = "STOP_LOSS"
+        STOP_LOSS_MARKET = "STOP_LOSS_MARKET"
+        AMOUNT = "AMOUNT"
+
+        ALL = [MARKET, LIMIT, STOP_LOSS, STOP_LOSS_MARKET, AMOUNT].freeze
+      end
+
+      # Leg names accepted when modifying a Global Stocks super order.
+      module LegName
+        ENTRY_LEG = "ENTRY_LEG"
+        STOP_LOSS_LEG = "STOP_LOSS_LEG"
+        TARGET_LEG = "TARGET_LEG"
+        NA = "NA"
+
+        ALL = [ENTRY_LEG, STOP_LOSS_LEG, TARGET_LEG, NA].freeze
+      end
+
+      # Values returned by GET /v2/globalstocks/marketstatus.
+      module MarketStatus
+        OPEN = "open"
+        CLOSED = "closed"
+
+        ALL = [OPEN, CLOSED].freeze
+      end
+
+      # Message codes on the Global Stocks binary feed.
+      module MsgCode
+        TRADE = 1
+        PREV_CLOSE = 32
+        CIRCUIT_LIMIT = 33
+        FIFTY_TWO_WEEK = 36
+
+        ALL = [TRADE, PREV_CLOSE, CIRCUIT_LIMIT, FIFTY_TWO_WEEK].freeze
+      end
     end
 
     # Comparison types for conditional trigger alerts.
@@ -399,6 +524,7 @@ module DhanHQ
       WS_ORDER_UPDATE = "wss://api-order-update.dhan.co"
       WS_DEPTH_20 = "wss://depth-api-feed.dhan.co/twentydepth"
       WS_DEPTH_200 = "wss://full-depth-api.dhan.co/twohundreddepth"
+      WS_GLOBAL_STOCKS_FEED = "wss://global-stocks-api-feed.dhan.co"
       INSTRUMENT_CSV_COMPACT = "https://images.dhan.co/api-data/api-scrip-master.csv"
       INSTRUMENT_CSV_DETAILED = "https://images.dhan.co/api-data/api-scrip-master-detailed.csv"
       DOCS = "https://dhanhq.co/docs/v2"
@@ -424,6 +550,9 @@ module DhanHQ
     COMPARISON_TYPES = ComparisonType::ALL
     OPERATORS = Operator::ALL
     ALERT_CONDITION_SEGMENTS = ExchangeSegment::ALERT_CONDITION_ALL
+    GLOBAL_STOCKS_SEGMENTS = ExchangeSegment::GLOBAL_ALL
+    GLOBAL_STOCKS_ORDER_TYPES = GlobalStocks::OrderType::ALL
+    GLOBAL_STOCKS_LEG_NAMES = GlobalStocks::LegName::ALL
     ALERT_TIMEFRAMES = %w[DATE ONE_MIN FIVE_MIN FIFTEEN_MIN DAY].freeze
 
     # Exchange aliases used when building subscription payloads.
@@ -468,13 +597,37 @@ module DhanHQ
       "/v2/marketfeed/",
       "/v2/optionchain",
       "/v2/instrument/",
-      "/v2/charts"
+      "/v2/charts",
+      "/v2/data"
+    ].freeze
+
+    # Path prefixes the Dhan sandbox (https://sandbox.dhan.co/v2) does not serve.
+    #
+    # Derived from the sandbox's own OpenAPI document (sandbox.dhan.co/v2/v3/api-docs)
+    # and the "Sandbox" page of docs.dhanhq.co, and confirmed by each prefix
+    # answering HTTP 404 on the sandbox host. Requests routed to the sandbox for
+    # these paths fail fast with {DhanHQ::SandboxUnsupportedError}.
+    #
+    # Deliberately a deny-list of verified gaps rather than an allow-list: a
+    # sandbox route Dhan adds later keeps working without a gem release.
+    SANDBOX_UNSUPPORTED_PATH_PREFIXES = %w[
+      /v2/marketfeed/
+      /v2/optionchain
+      /v2/charts/rollingoption
+      /v2/data/
+      /v2/super/orders
+      /v2/alerts/
+      /v2/pnlExit
+      /v2/margincalculator/multi
+      /v2/ip/
+      /v2/globalstocks/
     ].freeze
 
     # Path prefixes for which the request body (POST/PUT/PATCH) must include dhanClientId.
     # Injection is done in the client layer when building the payload.
     PAYLOAD_REQUIRES_DHAN_CLIENT_ID_PREFIXES = %w[
       /alerts/orders
+      /v2/alerts
       /v2/orders
       /v2/orders/iceberg
       /v2/orders/twap
@@ -485,6 +638,39 @@ module DhanHQ
       /v2/margincalculator
       /v2/killswitch
       /v2/ip
+      /v2/globalstocks
+      /v2/data/newsheadline
+    ].freeze
+
+    # Path prefixes whose non-GET requests change real account state — they place,
+    # modify or cancel orders, exit positions, or alter trading controls.
+    #
+    # Note that a POST is not automatically a mutation on this API: option chain,
+    # market feed, historical charts and the margin calculators are all read-only
+    # POSTs. Dry-run mode and non-idempotent retry protection consult this list so
+    # they act on real writes only and leave data fetches alone.
+    MUTATING_PATH_PREFIXES = %w[
+      /v2/orders
+      /v2/super/orders
+      /v2/forever
+      /v2/alerts
+      /v2/globalstocks/orders
+      /v2/positions
+      /v2/killswitch
+      /v2/pnlExit
+      /v2/edis
+      /v2/ip
+    ].freeze
+
+    # Subset of {MUTATING_PATH_PREFIXES} that create orders. A retried POST to one
+    # of these can produce a duplicate order, and dry-run mode answers these with a
+    # simulated order id so caller code paths still complete.
+    ORDER_PLACEMENT_PATH_PREFIXES = %w[
+      /v2/orders
+      /v2/super/orders
+      /v2/forever
+      /v2/alerts
+      /v2/globalstocks/orders
     ].freeze
 
     # Mapping of exchange and segment combinations to canonical exchange segment names.

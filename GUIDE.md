@@ -57,6 +57,8 @@ Set any of the following environment variables _before_ calling
 
 | Variable                                  | Purpose                                              |
 | ----------------------------------------- | ---------------------------------------------------- |
+| `DHAN_MODE`                               | `live` (default), `sandbox`, or `hybrid` — see [Environments](#environments-live-sandbox-hybrid) below. |
+| `DHAN_ENV_OVERRIDES`                      | String-form per-tier overrides, e.g. `non_trading_api=live`. |
 | `DHAN_LOG_LEVEL`                          | Change logger verbosity (`INFO` default).            |
 | `DHAN_BASE_URL`                           | Override the REST API host.                          |
 | `DHAN_WS_VERSION`                         | Target a specific WebSocket API version.             |
@@ -76,6 +78,47 @@ For token rotation without restarting the app, set `access_token_provider` (Proc
 **RenewToken (web-generated tokens):** If the token was generated from Dhan Web (24h validity), use `DhanHQ::Auth.renew_token(access_token, client_id)` to refresh it; use the returned token in your provider or store. The gem does **not** implement API key/secret or Partner consent flows—implement those in your app and pass the token to the gem.
 
 See [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md) and README “Dynamic access token”.
+
+**Multi-instance clients (multi-account support)**
+
+When you need to trade across multiple accounts, run multi-tenant setups, or isolate sandbox/testing environments in a single process, use `DhanHQ::Client.new`:
+
+```ruby
+# Account 1
+client1 = DhanHQ::Client.new(client_id: "ACC_1", access_token: "TOKEN_1")
+
+# Account 2 (Sandbox)
+client2 = DhanHQ::Client.new(client_id: "ACC_2", access_token: "TOKEN_2", sandbox: true)
+
+# Resource accessors directly bound to client instance:
+orders1 = client1.orders.all
+orders2 = client2.orders.all
+```
+
+**Environments: live / sandbox / hybrid**
+
+`config.mode` picks which host each tier hits. `:hybrid` is the strategy-rehearsal mode —
+live market data from `api.dhan.co`, paper execution on `sandbox.dhan.co`:
+
+```ruby
+DhanHQ.configure do |config|
+  config.mode = :hybrid   # or DHAN_MODE=hybrid
+  # Sandbox credentials are separate from production ones (cloud.dhanhq.co)
+  config.sandbox_client_id    = ENV["DHAN_SANDBOX_CLIENT_ID"]
+  config.sandbox_access_token = ENV["DHAN_SANDBOX_ACCESS_TOKEN"]
+  # Optional: per-tier escape hatch on top of the mode
+  # config.environment_overrides = { non_trading_api: :live }
+end
+
+client.market_feed.ltp("NSE_EQ" => [11536])   # live prices from api.dhan.co
+client.orders.create(...)                     # paper execution on sandbox.dhan.co
+```
+
+The `LIVE_TRADING` gate is relaxed automatically for sandbox-targeted writes; production
+writes still require `ENV["LIVE_TRADING"]="true"`. Global Stocks always stays on production
+in `:hybrid`, and WebSocket streams are production-only (the Dhan sandbox has no WS).
+See [docs/ENDPOINTS_AND_SANDBOX.md](docs/ENDPOINTS_AND_SANDBOX.md) for the full routing
+and verification table.
 
 ---
 
@@ -185,6 +228,22 @@ params = DhanHQ::Models::Order.camelize_keys(order_id: "123", price: 100.0)
 DhanHQ::Contracts::ModifyOrderContract.new.call(params).success?
 DhanHQ::Models::Order.resource.update("123", params)
 ```
+
+### Explicit Failures: Bang Variants
+
+`place`, `#modify`, `#cancel` and their equivalents across every write model do not agree on
+how they report failure — depending on the class, a rejected write comes back as `nil`,
+`false`, or a `DhanHQ::ErrorObject`. Each has a `!` variant that raises `DhanHQ::OrderError`
+instead, so one `rescue` handles every failure the same way:
+
+```ruby
+order = DhanHQ::Models::Order.place!(params)   # raises DhanHQ::OrderError on failure
+order.cancel!                                  # raises if the exchange did not cancel
+```
+
+The non-bang methods are unchanged — adopting the bang variant is opt-in, per call site.
+See the [README](README.md#explicit-failures-bang-variants) for the full list of `!` methods
+and the deprecation notice that flags remaining non-bang call sites ahead of 4.0.0.
 
 ### Slicing Orders
 
